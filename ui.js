@@ -612,7 +612,10 @@
   function showConditionError() {
     var body = $('[data-role="condition-body"]');
     if (!body || window.conditionInfo) return;
-    body.innerHTML = '<p class="status is-error">날씨 정보를 불러오지 못했어요. 잠시 후 새로고침해 주세요.</p>';
+    var hint = location.protocol === 'file:'
+      ? '파일을 직접 열면 데이터를 읽을 수 없어요. 인터넷 주소(github.io)로 열어 주세요.'
+      : '잠시 후 새로고침해 주세요.';
+    body.innerHTML = '<p class="status is-error">날씨 정보를 불러오지 못했어요. ' + hint + '</p>';
   }
 
   /* ---------- 8. 추천 화장실 목록 ---------- */
@@ -1336,8 +1339,14 @@
 
   function loadParkingPattern() {
     if (typeof fetch === 'undefined') { parkingPattern = false; return; }
-    fetch('data/olympic_park_data.json')
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    function load() {
+      return fetch('data/olympic_park_data.json')
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    }
+    load()
+      .catch(function () {   // 한 번 실패하면 잠깐 쉬었다가 한 번 더
+        return new Promise(function (r) { setTimeout(r, 800); }).then(load);
+      })
       .then(function (d) { parkingPattern = (d && d.parking_pattern) || false; renderVisitSummary(); })
       .catch(function () { parkingPattern = false; renderVisitSummary(); });
   }
@@ -1357,7 +1366,11 @@
 
   function parkingLine() {
     if (parkingPattern === null) return '주차 정보를 불러오는 중이에요…';
-    if (!parkingPattern || !parkingPattern.busiest_hours_by_day) return '주차 정보를 불러오지 못했어요.';
+    if (!parkingPattern || !parkingPattern.busiest_hours_by_day) {
+      return location.protocol === 'file:'
+        ? '주차 정보를 불러오지 못했어요. 파일을 직접 열면 데이터를 읽을 수 없어요. 인터넷 주소(github.io)로 열어 주세요.'
+        : '주차 정보를 불러오지 못했어요. 잠시 후 새로고침해 주세요.';
+    }
     var now = koreaNow();
     var b = parkingPattern.busiest_hours_by_day[now.day];
     if (!b) return '주차 정보를 불러오지 못했어요.';

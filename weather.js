@@ -50,6 +50,23 @@
   }
 
   // ---------- 불러오기 ----------
+  // 샘플 파일까지 못 읽을 때(파일을 더블클릭해 연 경우 등) 쓰는 예비 날씨. data/weather_sample.json과 같은 값.
+  const BUILTIN_SAMPLE = { temp: 33, feelsLike: 33.5, rain: false, sky: "맑음", uv: 8, baseTime: "2026-07-21 17:00" };
+
+  function wait(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  // 한 번 실패하면 잠깐 쉬었다가 한 번 더 불러온다 (업로드 직후·순간적인 네트워크 끊김 대비)
+  async function fetchJsonRetry(url, timeoutMs) {
+    try {
+      return await fetchJson(url, timeoutMs);
+    } catch (e) {
+      await wait(800);
+      return await fetchJson(url, timeoutMs);
+    }
+  }
+
   async function fetchJson(url, timeoutMs) {
     const controller = new AbortController();
     const timer = timeoutMs ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
@@ -93,9 +110,25 @@
         console.warn("[weather.js] Worker를 부르지 못해 샘플 날씨를 씁니다.", e.message);
       }
     }
-    const sample = cleanWeather(await fetchJson(SAMPLE_URL));
-    if (!sample) throw new Error("weather_sample.json 형식이 맞지 않아요.");
-    return { weather: sample, source: "sample" };
+    let sample = null;
+    try {
+      sample = cleanWeather(await fetchJsonRetry(SAMPLE_URL));
+      if (!sample) console.warn("[weather.js] weather_sample.json 형식이 맞지 않아 예비 날씨를 씁니다.");
+    } catch (e) {
+      console.warn("[weather.js] weather_sample.json을 읽지 못해 예비 날씨를 씁니다.", e.message);
+    }
+    return { weather: sample || cleanWeather(BUILTIN_SAMPLE), source: "sample" };
+  }
+
+  // 규칙 파일을 못 읽어도 날씨는 보여 줄 수 있게, 실패하면 빈 규칙으로 계속한다.
+  async function loadRules() {
+    try {
+      const r = await fetchJsonRetry(RULES_URL);
+      return Array.isArray(r) ? r : [];
+    } catch (e) {
+      console.warn("[weather.js] rules.json을 읽지 못해 안내 문구 없이 날씨만 보여 줍니다.", e.message);
+      return [];
+    }
   }
 
   // ---------- 규칙 판단 ----------
@@ -136,10 +169,10 @@
   // ---------- 시작 ----------
   async function init() {
     try {
-      const [w, r] = await Promise.all([loadWeather(), fetchJson(RULES_URL)]);
+      const [w, r] = await Promise.all([loadWeather(), loadRules()]);
       weather = w.weather;
       source = w.source;
-      rules = Array.isArray(r) ? r : [];
+      rules = r;
       ready = true;
       evaluate();
     } catch (e) {

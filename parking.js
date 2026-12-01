@@ -412,13 +412,25 @@
     const n = nowInSeoul();
     state.day = n.day;
     state.hour = n.hour;
-    try {
+    async function load() {
       const res = await fetch(DATA_URL, { cache: "no-cache" });
       if (!res.ok) throw new Error("HTTP " + res.status);
-      state.data = await res.json();
+      return await res.json();
+    }
+    try {
+      try {
+        state.data = await load();
+      } catch (first) {
+        // 한 번 실패하면 잠깐 쉬었다가 한 번 더 (업로드 직후·순간적인 네트워크 끊김 대비)
+        await new Promise(function (r) { setTimeout(r, 800); });
+        state.data = await load();
+      }
     } catch (err) {
       console.warn("[parking.js] 주차 데이터를 불러오지 못했어요:", err);
-      if (body) body.innerHTML = '<p class="status is-error">주차 정보를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.</p>';
+      const hint = location.protocol === "file:"
+        ? "파일을 직접 열면 데이터를 읽을 수 없어요. 인터넷 주소(github.io)로 열어 주세요."
+        : "잠시 뒤 새로고침해 주세요.";
+      if (body) body.innerHTML = '<p class="status is-error">주차 정보를 불러오지 못했어요. ' + hint + '</p>';
       return;
     }
     buildControls(section);

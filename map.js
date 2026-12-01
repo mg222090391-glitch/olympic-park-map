@@ -310,12 +310,42 @@
     return isNowInRanges(ranges, now);
   }
 
-  // 화장실: 개방시간상세(open_detail)를 먼저 보고, 없으면 개방시간(open)을 본다
+  // 올림픽공원 도보·자전거 출입 시간(공식 안내 기준, 광장 지역은 24:00까지)
+  const PARK_HOURS = '05:00~22:00';
+  const PARK_HOURS_RE = /올림픽\s*공원\s*개방\s*시간/;
+
+  // 화장실 개방시간을 어디서 읽었는지: 'own'(자체 시간) | 'park'(데이터에 '공원 개방 시간 내'로 적힘)
+  // | 'park-guess'(데이터에 시간이 없어 공원 개방 시간으로 계산한 공원 안 야외 화장실) | null(판단 불가)
+  function toiletHoursBasis(t) {
+    const txt = [t.open, t.open_detail].map(hoursToText).join(' ');
+    if (parseTimeRanges(t.open_detail).length || parseTimeRanges(t.open).length ||
+        ALWAYS_OPEN_RE.test(txt) || CLOSED_RE.test(txt)) return 'own';
+    if (PARK_HOURS_RE.test(txt)) return 'park';
+    // 시간 정보가 아예 없는 KSPO 화장실: 경기장 '내부'는 공연·경기 때만 열 수 있어 판단하지 않는다
+    if (!txt.trim() && !/내부/.test(String(t.name || ''))) return 'park-guess';
+    return null;
+  }
+
+  // 화장실: 개방시간상세(open_detail)를 먼저 보고, 없으면 개방시간(open)을 본다.
+  // '올림픽공원 개방 시간 내'처럼 시각이 없으면 공원 개방 시간(PARK_HOURS)으로 계산한다
   function toiletOpenNow(t, now) {
     now = now || new Date();
     const d = openStatusFromText(t.open_detail, now);
     if (d !== null) return d;
-    return openStatusFromText(t.open, now);
+    const o = openStatusFromText(t.open, now);
+    if (o !== null) return o;
+    const basis = toiletHoursBasis(t);
+    if (basis === 'park' || basis === 'park-guess') return openStatusFromText(PARK_HOURS, now);
+    return null;
+  }
+
+  // 팝업에 보여 줄 개방시간 글자
+  function toiletHoursText(t) {
+    const basis = toiletHoursBasis(t);
+    if (basis === 'park') return '올림픽공원 개방 시간 내 (' + PARK_HOURS + ')';
+    if (basis === 'park-guess') return '공원 개방 시간 기준 (' + PARK_HOURS + ')';
+    const own = [t.open, t.open_detail].filter((x) => x && String(x).trim()).join(' / ');
+    return own || '정보 없음';
   }
 
   // "월~금", "월,수,금", "평일", "주말", "매일", "토·일요일" → [요일 번호]
@@ -370,9 +400,21 @@
     return d === 0 || d === 6;
   }
 
+  // 충전기 데이터에서 '00:00~00:00'은 그날 운영하지 않는다는 뜻으로 쓰인다
+  // (24시간 운영은 '00:00~23:59'로 적혀 있고, 주민센터처럼 주말에 닫는 곳의 휴일 시간이 00:00~00:00이다)
+  function chargerClosedText(v) {
+    return /^\s*0?0\s*:\s*00\s*[~\-]\s*0?0\s*:\s*00\s*$/.test(hoursToText(v));
+  }
+
   function chargerOpenNow(c, now) {
     now = now || new Date();
-    return openStatusFromText(isHolidayLike(now) ? c.holiday : c.weekday, now);
+    const v = isHolidayLike(now) ? c.holiday : c.weekday;
+    if (chargerClosedText(v)) return false;
+    return openStatusFromText(v, now);
+  }
+
+  function chargerHoursText(v) {
+    return chargerClosedText(v) ? '운영 안 함' : hoursToText(v);
   }
 
   // ───── 병원·약국 운영 판단 [팀원1 추가] ─────
@@ -1200,10 +1242,11 @@ html[data-theme="dark"] .op-gap-note{color:#9ca3af}
         h += num(it.total) === null ? '' : rowsHtml([['칸 수', stallsText(it)]]);
         h += rowsHtml([
           ['설비', equipText([['기저귀 교환대', it.diaper_table], ['비상벨', it.emergency_bell]])],
-          ['개방시간', [it.open, it.open_detail].filter((x) => x && String(x).trim()).join(' / ') || '정보 없음'],
+          ['개방시간', toiletHoursText(it)],
           ['거리', distanceText(it)],
           ['출처', it.source],
         ]);
+        if (toiletHoursBasis(it) === 'park-guess') h += noteHtml('개방시간 정보가 없어 공원 개방 시간(05:00~22:00)으로 계산했어요.');
         if (num(it.total) === null) h += noteHtml('칸 수 정보 없음 (추천 목록에서는 빠져요)');
         break;
       case 'heat':
@@ -1228,7 +1271,7 @@ html[data-theme="dark"] .op-gap-note{color:#9ca3af}
         h += headHtml('charger', '전동휠체어 충전기', it.name);
         h += stateHtml(chargerOpenNow(it, now), '지금 운영 중', '지금 운영 안 함', '운영 여부 확인 필요');
         h += rowsHtml([
-          ['설치 위치', it.detail], ['평일 운영', hoursToText(it.weekday)], ['휴일 운영', hoursToText(it.holiday)],
+          ['설치 위치', it.detail], ['평일 운영', chargerHoursText(it.weekday)], ['휴일 운영', chargerHoursText(it.holiday)],
           ['동시 사용', num(it.slots) === null ? it.slots : num(it.slots) + '대'], ['공원에서', parkDist(it)], ['거리', distanceText(it)],
         ]);
         h += noteHtml('토·일요일은 휴일 시간으로 계산했어요(공휴일 미반영).');
